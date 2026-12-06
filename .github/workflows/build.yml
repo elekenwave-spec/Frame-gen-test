@@ -1,0 +1,55 @@
+name: Build FrameGen levipack
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Find the project (repo root, or a .zip uploaded to the repo)
+        run: |
+          set -e
+          if [ -f CMakeLists.txt ]; then
+            echo "SRC=$PWD" >> "$GITHUB_ENV"
+          else
+            ZIP=$(ls *.zip | head -n1)
+            echo "Using $ZIP"
+            mkdir -p _src
+            unzip -q -o "$ZIP" -d _src
+            DIR=$(dirname "$(find _src -name CMakeLists.txt | head -n1)")
+            echo "SRC=$PWD/$DIR" >> "$GITHUB_ENV"
+          fi
+
+      - name: Install Android NDK 28.2
+        run: |
+          set -e
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          set +o pipefail
+          yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$SDK/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358"
+          echo "NDK=$SDK/ndk/28.2.13676358" >> "$GITHUB_ENV"
+
+      - name: Configure
+        run: |
+          cmake -S "$SRC" -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a \
+            -DANDROID_PLATFORM=android-28 \
+            -DANDROID_STL=c++_shared \
+            -DCMAKE_STRIP="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip"
+
+      - name: Build and package
+        run: cmake --build build --target levi_package
+
+      - name: Upload .levipack
+        uses: actions/upload-artifact@v4
+        with:
+          name: FrameGen-C210-levipack
+          path: build/*.levipack
+          if-no-files-found: error
+          
